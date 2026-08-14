@@ -15,10 +15,12 @@
   ],
   "ignoreWorkspaces": [
     "vendor/*",
+    "native/desktop-app",
     "python/sdk-runtime"
   ],
   "ignoreDependencies": [
     "@yarnpkg/cli-dist",
+    "electron-builder",
     "lightningcss"
   ],
   "workspaces": {

@@ -1,0 +1,159 @@
+name: Desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the verified artifacts as a GitHub Release
+        required: true
+        default: true
+        type: boolean
+      release_tag:
+        description: Optional release tag (defaults to desktop-v<package version>)
+        required: false
+        type: string
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BUILD_NODE_VERSION: '22.22.3'
+  DSH_TELEMETRY_DISABLED: '1'
+
+jobs:
+  macos:
+    name: macOS / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.BUILD_NODE_VERSION }}
+
+      - name: Install immutable dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and smoke-test desktop package
+        run: pnpm run package:macos
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-macos-${{ matrix.arch }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            .artifacts/desktop/DeepSeek-Harness-macos-${{ matrix.arch }}.dmg
+            .artifacts/desktop/DeepSeek-Harness-macos-${{ matrix.arch }}.zip
+            .artifacts/desktop/SHA256SUMS-macos-${{ matrix.arch }}.txt
+
+  windows:
+    name: Windows / x64 portable EXE
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.BUILD_NODE_VERSION }}
+
+      - name: Install immutable dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and smoke-test portable executable
+        run: pnpm run package:windows
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            .artifacts/desktop/DeepSeek-Harness-Windows-x64.exe
+            .artifacts/desktop/SHA256SUMS-windows-x64.txt
+
+  release:
+    name: Publish GitHub Release
+    if: inputs.publish_release
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download verified packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify platform checksums
+        working-directory: release-assets
+        run: |
+          sha256sum --check SHA256SUMS-macos-arm64.txt
+          sha256sum --check SHA256SUMS-macos-x64.txt
+          sha256sum --check SHA256SUMS-windows-x64.txt
+          find . -maxdepth 1 -type f \( -name '*.dmg' -o -name '*.zip' -o -name '*.exe' \) -printf '%f\n' \
+            | sort \
+            | xargs sha256sum > SHA256SUMS.txt
+
+      - name: Resolve release tag
+        id: release
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+        run: |
+          tag="$REQUESTED_TAG"
+          if [[ -z "$tag" ]]; then
+            tag="desktop-v$(node -p "require('./package.json').version")"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          cat > "$RUNNER_TEMP/desktop-release-notes.md" <<'NOTES'
+          Self-contained DeepSeek Harness desktop packages. Recipients do not need to install Node.js, pnpm, or clone the repository.
+
+          - `DeepSeek-Harness-macos-arm64.dmg` / `.zip`: Apple Silicon Mac
+          - `DeepSeek-Harness-macos-x64.dmg` / `.zip`: Intel Mac
+          - `DeepSeek-Harness-Windows-x64.exe`: 64-bit Windows portable app
+
+          The macOS packages are ad-hoc signed but not notarized. The Windows executable is not publisher-signed. Operating-system security warnings are therefore expected until release signing credentials are configured.
+          NOTES
+          mapfile -t assets < <(find release-assets -maxdepth 1 -type f | sort)
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "DeepSeek Harness desktop ${RELEASE_TAG#desktop-v}" \
+              --notes-file "$RUNNER_TEMP/desktop-release-notes.md"
+          fi

@@ -1,11 +1,11 @@
 /**
  * Verify that the executable deploy manifest supplies every required workspace
- * peer in its dependency graph. With auto peer installation disabled, a missing
- * root peer can otherwise fail only when Cordis loads the packaged plugin.
+ * peer, with an optional strict mode for every transitive workspace package.
+ * Missing root dependencies can otherwise fail only after deployment.
  */
 import { globSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 interface PackageManifest {
@@ -24,7 +24,10 @@ interface WorkspacePackage {
 const root = resolve(import.meta.dirname, '..')
 const { values } = parseArgs({
   args: process.argv.slice(2),
-  options: { manifest: { type: 'string' } },
+  options: {
+    manifest: { type: 'string' },
+    'require-direct-workspace-dependencies': { type: 'boolean', default: false },
+  },
 })
 const runtimeManifestPath = resolve(root, values.manifest ?? 'python/sdk-runtime/package.json')
 const runtimeManifest = await loadManifest(runtimeManifestPath)
@@ -40,7 +43,7 @@ for (const dependency of Object.keys(runtimeDependencies).sort()) {
   queue.push(dependency)
 }
 
-const failures: string[] = []
+const failures = new Set<string>()
 for (let index = 0; index < queue.length; index += 1) {
   const packageName = queue[index]
   if (packageName === undefined) continue
@@ -51,21 +54,30 @@ for (let index = 0; index < queue.length; index += 1) {
   for (const peer of Object.keys(peers).sort()) {
     if (!workspace.has(peer) || peerMeta[peer]?.optional === true) continue
     if (runtimeDependencies[peer]?.startsWith('workspace:') === true) continue
-    failures.push(`${formatChain(runtimeName, packageName, parents)} -> ${peer}`)
+    failures.add(`${formatChain(runtimeName, packageName, parents)} -> ${peer}`)
   }
   const dependencies = {
     ...current.manifest.dependencies,
     ...current.manifest.optionalDependencies,
   }
   for (const dependency of Object.keys(dependencies).sort()) {
-    if (!workspace.has(dependency) || parents.has(dependency)) continue
+    if (!workspace.has(dependency)) continue
+    if (
+      values['require-direct-workspace-dependencies']
+      && runtimeDependencies[dependency]?.startsWith('workspace:') !== true
+    ) {
+      failures.add(`${formatChain(runtimeName, packageName, parents)} -> ${dependency}`)
+    }
+    if (parents.has(dependency)) continue
     parents.set(dependency, packageName)
     queue.push(dependency)
   }
 }
 
-if (failures.length > 0) {
-  console.error('verify-runtime-closure: required workspace peers are missing from python/sdk-runtime dependencies:')
+if (failures.size > 0) {
+  console.error(
+    `verify-runtime-closure: required workspace packages are missing from ${relative(root, runtimeManifestPath)} dependencies:`,
+  )
   for (const failure of failures) console.error(`  ${failure}`)
   process.exit(1)
 }
@@ -73,7 +85,7 @@ if (failures.length > 0) {
 console.log(`verify-runtime-closure: ${queue.length} workspace packages form a closed runtime dependency graph.`)
 
 async function loadWorkspacePackages(): Promise<Map<string, WorkspacePackage>> {
-  const paths = globSync(['packages/*/*/package.json', 'vendor/*/package.json'], { cwd: root })
+  const paths = globSync(['apps/*/package.json', 'packages/*/*/package.json', 'vendor/*/package.json'], { cwd: root })
     .sort()
     .map(relative => resolve(root, relative))
   const result = new Map<string, WorkspacePackage>()

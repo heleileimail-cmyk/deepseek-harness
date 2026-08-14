@@ -5,6 +5,8 @@ packages:
   # its native build and publication scripts under native/landlock-run.
   - native/landlock-run
   - native/landlock-run/packages/*
+  # Private deploy root and native shells for self-contained desktop apps.
+  - native/desktop-app
   # Product assemblies over the package tier; apps/cli owns the `dsh` bin.
   - apps/*
   - website
@@ -53,6 +55,9 @@ allowBuilds:
   # The Python runtime deploy includes the reviewed workspace postinstall that
   # restores the executable bit on node-pty's macOS spawn helper.
   '@deepseek-ai/dsh-subprocess-local@file:packages/subprocess/subprocess-local': true
+  # electron-builder's Squirrel target is installed transitively, but the
+  # desktop release uses the script-free portable Windows target.
+  electron-winstaller: false
 
 minimumReleaseAgeExclude:
   # Fresh pi-ai releases carry the model catalog updates that are the whole
