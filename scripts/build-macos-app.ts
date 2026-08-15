@@ -217,11 +217,37 @@ async function signAndPackage(): Promise<string[]> {
   const zip = join(ARTIFACT_ROOT, `DeepSeek-Harness-macos-${MAC_ARCH}.zip`)
   const dmg = join(ARTIFACT_ROOT, `DeepSeek-Harness-macos-${MAC_ARCH}.dmg`)
   await runDesktopCommand(PREFIX, 'create ZIP', 'ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', APP_BUNDLE, zip])
-  await runDesktopCommand(PREFIX, 'create DMG', 'hdiutil', ['create', '-volname', PRODUCT_NAME, '-srcfolder', APP_BUNDLE, '-ov', '-format', 'UDZO', dmg])
+  await createDiskImage(dmg)
   const products = [dmg, zip]
   const checksums = await Promise.all(products.map(async path => `${await sha256File(path)}  ${basename(path)}`))
   await writeFile(join(ARTIFACT_ROOT, `SHA256SUMS-macos-${MAC_ARCH}.txt`), `${checksums.join('\n')}\n`)
   return products
+}
+
+async function createDiskImage(dmg: string): Promise<void> {
+  const attempts = 3
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await runDesktopCommand(PREFIX, `create DMG (attempt ${attempt}/${attempts})`, 'hdiutil', [
+        'create',
+        '-volname',
+        PRODUCT_NAME,
+        '-srcfolder',
+        APP_BUNDLE,
+        '-ov',
+        '-format',
+        'UDZO',
+        dmg,
+      ])
+      return
+    } catch (error) {
+      if (attempt === attempts) throw error
+      await rm(dmg, { force: true })
+      const delayMs = attempt * 5_000
+      console.warn(`build-macos-app: DMG creation failed; retrying in ${delayMs / 1_000}s.`)
+      await new Promise(resolveDelay => setTimeout(resolveDelay, delayMs))
+    }
+  }
 }
 
 async function main(): Promise<void> {
