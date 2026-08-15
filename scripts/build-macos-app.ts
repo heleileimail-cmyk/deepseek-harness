@@ -43,7 +43,7 @@ const RESOURCES = join(CONTENTS, 'Resources')
 const RUNTIME = join(RESOURCES, 'runtime')
 const APP_SOURCE = resolve(ROOT, 'native/desktop-app/macos/App.swift')
 const INFO_PLIST_SOURCE = resolve(ROOT, 'native/desktop-app/macos/Info.plist')
-const ICON_SOURCE = resolve(ROOT, 'apps/web/public/favicon.svg')
+const ICON_SOURCE = resolve(ROOT, 'native/desktop-app/icon.svg')
 
 interface BuildOptions {
   skipBuild: boolean
@@ -178,6 +178,7 @@ async function buildIcon(): Promise<void> {
   const work = join(ARTIFACT_ROOT, 'icon-work')
   const preview = join(work, 'preview')
   const iconset = join(work, 'AppIcon.iconset')
+  await rm(work, { recursive: true, force: true })
   await Promise.all([mkdir(preview, { recursive: true }), mkdir(iconset, { recursive: true })])
   await runDesktopCommand(PREFIX, 'render app icon', 'qlmanage', ['-t', '-s', '1024', '-o', preview, ICON_SOURCE])
   const sourcePng = join(preview, `${basename(ICON_SOURCE)}.png`)
